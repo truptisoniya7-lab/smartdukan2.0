@@ -1,0 +1,29 @@
+import enum
+
+
+class Role(str, enum.Enum):
+    CUSTOMER = "CUSTOMER"
+    SHOPKEEPER = "SHOPKEEPER"
+    RIDER = "RIDER"
+    ADMIN = "ADMIN"
+
+
+class OrderStatus(str, enum.Enum):
+    DRAFT = "DRAFT"
+    PLACED = "PLACED"
+    CONFIRMED = "CONFIRMED"
+    PACKED = "PACKED"
+    RIDER_ASSIGNED = "RIDER_ASSIGNED"
+    PICKED_UP = "PICKED_UP"
+    OUT_FOR_DELIVERY = "OUT_FOR_DELIVERY"
+    DELIVERED = "DELIVERED"
+    CANCELLED = "CANCELLED"
+    FAILED = "FAILED"
+    RETURNED = "RETURNED"
+
+
+class AlertType(str, enum.Enum):
+    LOW_STOCK = "LOW_STOCK"
+    EXPIRY_RISK = "EXPIRY_RISK"
+    DEAD_STOCK = "DEAD_STOCK"
+    DEMAND_SPIKE = "DEMAND_SPIKE"

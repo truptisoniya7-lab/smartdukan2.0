@@ -199,7 +199,7 @@ Six distinct roles: BullMQ queue backend, session and refresh-token store, rate-
 
 | Concern | Choice |
 |---|---|
-| Monorepo | pnpm workspaces + Turborepo (`frontend`, `backend`, `packages/shared`, `packages/config`) |
+| Monorepo | pnpm workspaces (`frontend`, `packages/*`) + Python FastAPI (`backend`) |
 | Containers | Docker multi-stage builds, distroless runtime image |
 | Local dev | `docker compose` — Postgres, Redis, MinIO, Mailpit |
 | CI/CD | GitHub Actions: lint → typecheck → test → build → scan → migrate → deploy |
@@ -217,7 +217,7 @@ Six distinct roles: BullMQ queue backend, session and refresh-token store, rate-
 ```
 smart-dukan/
 ├── frontend/               # React + Vite
-├── backend/                # Express API
+├── backend/                # Python FastAPI + SQLAlchemy + Alembic
 ├── packages/
 │   ├── shared/             # Zod schemas, types, constants shared frontend↔backend
 │   └── config/             # Shared tsconfig presets
