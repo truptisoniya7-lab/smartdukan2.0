@@ -8,9 +8,9 @@
 |---|---|
 | Frontend | **React 18** + Vite + TypeScript |
 | Visual effects | Three.js / react-three-fiber, tsParticles, Framer Motion |
-| Backend | **Node.js 20 LTS** + **Express.js 4** + TypeScript |
-| Database | **PostgreSQL 16** + **Prisma ORM** |
-| Cache / Queue / Realtime | Redis 7, BullMQ, Socket.IO |
+| Backend | **Python 3.12** + **FastAPI** + Uvicorn |
+| Database | **PostgreSQL 16** + **SQLAlchemy 2.0 (async)** + **Alembic** |
+| Cache / Queue / Realtime | Redis 7 (`redis-py`), background workers (planned), Socket.IO (planned) |
 | Infra | Docker, GitHub Actions, Nginx, AWS (or Railway/Render for pilot) |
 
 ---
@@ -35,7 +35,7 @@
 | `@tanstack/react-query` ^5 | Server state, caching, background refetch, optimistic updates |
 | `zustand` ^4.5 | Cart, session, UI preferences; persisted middleware |
 | `react-hook-form` ^7 + `@hookform/resolvers` | Forms |
-| `zod` ^3 | Validation schemas — **shared with the backend** via a `packages/shared` workspace |
+| `zod` ^3 | Frontend form and payload validation (mirrors backend Pydantic v2 schemas) |
 | `axios` ^1.7 | HTTP client with interceptors for auth refresh |
 | `socket.io-client` ^4.7 | Realtime channels |
 
@@ -86,45 +86,42 @@
 
 ---
 
-## 3. Backend
+## 3. Backend (Python)
 
 ### 3.1 Core
 
 | Package | Version | Purpose |
 |---|---|---|
-| `node` | 20 LTS | Runtime |
-| `express` | ^4.19 | HTTP framework |
-| `typescript` | ^5.5 | Type safety |
-| `tsx` / `tsup` | — | Dev runner and build |
-| `zod` | ^3 | Request validation (shared schemas) |
+| `python` | 3.12 | Runtime |
+| `fastapi` | >=0.115 | Async HTTP framework + automatic OpenAPI docs (`/docs`) |
+| `uvicorn[standard]` | >=0.32 | ASGI server (runs on port `4000`) |
+| `pydantic` | >=2.9 | Request/response validation with `CamelModel` JSON aliasing |
+| `pydantic-settings` | >=2.6 | `.env` loading + typed config validation |
 
-**Why Express:** the team knows it, the middleware ecosystem is the largest in Node, and nothing in this workload needs Fastify's throughput advantage. Controllers are kept thin and framework-agnostic, so swapping the HTTP layer later is a day of work, not a rewrite.
+**Why FastAPI:** puts the API and AI demand-forecasting stack in a single language (Python), delivers async I/O with native OpenAPI documentation, and replaces manual Zod middleware with declarative Pydantic v2 validation.
 
 ### 3.2 Data & infrastructure packages
 
 | Package | Purpose |
 |---|---|
-| `prisma` / `@prisma/client` ^5 | ORM, migrations, type generation |
-| `ioredis` ^5 | Redis client (cache, GEO, pub/sub) |
-| `bullmq` ^5 | Job queues and schedulers |
-| `socket.io` ^4.7 + `@socket.io/redis-adapter` | Realtime, horizontally scalable |
-| `pino` + `pino-http` | Structured logging with redaction |
-| `@opentelemetry/sdk-node` | Distributed tracing |
-| `prom-client` | Metrics endpoint |
+| `sqlalchemy[asyncio]` >=2.0 + `asyncpg` | Async PostgreSQL ORM, native `with_for_update()` row locking |
+| `alembic` >=1.14 | Database schema migrations |
+| `redis` >=5.2 (`redis.asyncio`) | Async Redis client (cache, GEO, pub/sub) |
+| `structlog` >=24.4 | Structured logging |
+| `python-socketio` *(planned)* | Realtime WebSocket gateway |
+| `@opentelemetry` / `opentelemetry-*` *(planned)* | Distributed tracing |
+| `prometheus-fastapi-instrumentator` *(planned)* | Metrics endpoint |
 
 ### 3.3 Security packages
 
 | Package | Purpose |
 |---|---|
-| `helmet` | Security headers |
-| `cors` | Strict origin allowlist |
-| `express-rate-limit` + `rate-limit-redis` | Distributed rate limiting |
-| `jsonwebtoken` | RS256 access tokens |
-| `argon2` | Password hashing |
-| `bcrypt` | Delivery OTP hashing |
-| `csurf` alternative (`csrf-csrf`) | CSRF double-submit tokens |
-| `express-mongo-sanitize` equivalent / custom | Input sanitising |
-| `dompurify` + `jsdom` | Server-side sanitisation of rich text |
+| Custom `RequestContextMiddleware` | `X-Request-Id` + security headers (`nosniff`, `DENY`, HSTS, `Referrer-Policy`) |
+| FastAPI `CORSMiddleware` | Strict origin allowlist with credentials |
+| `pyjwt[crypto]` >=2.9 | `RS256` access tokens using `keys/private.pem` & `keys/public.pem` |
+| `argon2-cffi` >=23.1 | `Argon2id` password hashing (`memory_cost=65536, time_cost=3, parallelism=4`) |
+| `bcrypt` >=4.2 | OTP hashing (10 rounds) |
+| `slowapi` / Redis sliding window *(planned)* | Distributed rate limiting |
 
 ### 3.4 Integrations
 
@@ -143,18 +140,18 @@
 
 | Component | Technology |
 |---|---|
-| Baseline forecasting (in Node) | `simple-statistics`, custom Holt-Winters implementation |
-| Advanced forecasting (worker) | Python 3.11 service: `pandas`, `scikit-learn`, `lightgbm`, `prophet` (optional), served via FastAPI |
+| Baseline forecasting | Python: `statsmodels` / Holt-Winters exponential smoothing |
+| Advanced forecasting | Python: `pandas`, `scikit-learn`, `lightgbm`, `prophet` (optional) |
 | Feature store | PostgreSQL tables + materialised views |
 | Model registry | MLflow (or versioned artefacts in S3 for the pilot) |
-| Orchestration | BullMQ schedules the Node job, which calls the Python service over internal HTTP |
-| Optional LLM insights | Anthropic Claude API for natural-language summaries of dashboard data |
+| Orchestration | Python background worker (ARQ / Celery over Redis, planned) |
+| Optional LLM insights | Natural-language summaries of dashboard data |
 
-The Node ↔ Python split is deliberate: statistics libraries in Python are far stronger, but the API stays TypeScript end to end. If the Python service is unavailable, the Node baseline forecaster still produces usable numbers.
+Because the main API is now Python/FastAPI, forecasting integrates natively with no Node ↔ Python language boundary.
 
 ### 3.6 Testing
 
-`vitest` (unit), `supertest` (HTTP integration), `@testcontainers/postgresql` (real Postgres per test run, no mocking the DB), `k6` (load testing), `prisma` seed scripts for deterministic fixtures.
+`pytest` + `pytest-asyncio` + `httpx` (unit and API contract tests), `ruff` (linting/formatting), `backend/scripts/seed.py` for deterministic fixtures.
 
 ---
 
@@ -174,24 +171,21 @@ Chosen for: ACID guarantees (non-negotiable for inventory), row-level locking fo
 | `timescaledb` | Time-series metrics hypertables |
 | `pg_stat_statements` | Query performance analysis |
 
-**Tuning notes:** connection pooling via PgBouncer (transaction mode) — Prisma's pool alone is not enough at replica count > 2. Composite indexes on `(shopId, status, placedAt)` and `(shopId, availableQty)`. Partial index on `StockReservation(expiresAt) WHERE status = 'HELD'`.
+**Tuning notes:** connection pooling via SQLAlchemy (`pool_size=10, max_overflow=20, pool_pre_ping=True`) and PgBouncer (transaction mode) at multi-replica scale. Composite indexes on `(shopId, status, placedAt)` and `(shopId, availableQty)`. Partial index on `StockReservation(expiresAt) WHERE status = 'HELD'`.
 
-### 4.2 Prisma ORM
+### 4.2 SQLAlchemy 2.0 (async) + Alembic
 
 | Capability | Use in this project |
 |---|---|
-| Schema-first modelling | `schema.prisma` is the single source of truth |
-| Generated client | Full type safety from DB to API response |
-| Migrations | `prisma migrate dev` locally, `migrate deploy` in CI |
-| Transactions | `$transaction` for the order placement critical section |
-| Raw escape hatch | `$queryRaw` for `SELECT ... FOR UPDATE` and complex analytics |
-| Prisma Studio | Local data inspection |
-
-**Known limits and how they're handled:** Prisma has no native `FOR UPDATE` — the stock-check path uses `$queryRaw` with a tagged template (still parameterised, still safe). Deeply nested analytical aggregations are written as SQL views and read through Prisma, not built with nested `include`.
+| ORM mapping | Explicit table/column/enum mappings matching `prisma/schema.prisma` |
+| Async driver | `asyncpg` (URL normalized automatically from `postgresql://` and `?schema=public` stripped) |
+| Migrations | **Alembic** (`backend/alembic/`); `prisma/schema.prisma` kept as reference |
+| Transactions | Async session transactions with native `.with_for_update()` row locking |
+| Raw SQL escape hatch | `sqlalchemy.text()` with bound parameters (e.g. Haversine nearby shop query) |
 
 ### 4.3 Redis 7
 
-Six distinct roles: BullMQ queue backend, session and refresh-token store, rate-limit counters, `GEOADD`/`GEOSEARCH` for live rider positions, Socket.IO pub/sub adapter, hot-path cache for shop catalogues. Persistence: AOF `everysec`; queue data is durable, cache data is expendable.
+Six distinct roles: background job queue backend, session/refresh-token caching, rate-limit counters, `GEOADD`/`GEOSEARCH` for live rider positions, Socket.IO pub/sub adapter, hot-path cache for shop catalogues. Persistence: AOF `everysec`; queue data is durable, cache data is expendable.
 
 ---
 
@@ -216,33 +210,35 @@ Six distinct roles: BullMQ queue backend, session and refresh-token store, rate-
 
 ```
 smart-dukan/
-├── frontend/               # React + Vite
-├── backend/                # Python FastAPI + SQLAlchemy + Alembic
+├── frontend/               # React 18 + Vite + TypeScript SPA
+├── backend/                # Python 3.12 + FastAPI + SQLAlchemy 2.0 + Alembic
+│   ├── app/                # core, models, schemas, dependencies, modules
+│   ├── alembic/            # database migrations
+│   ├── scripts/seed.py     # Python seed script
+│   └── tests/              # pytest suite
 ├── packages/
-│   ├── shared/             # Zod schemas, types, constants shared frontend↔backend
+│   ├── shared/             # Frontend Zod schemas & shared TypeScript types
 │   └── config/             # Shared tsconfig presets
-├── prisma/
-│   ├── schema.prisma
-│   ├── migrations/
-│   └── seed.ts
-├── scripts/                # Local dev helper scripts
+├── prisma/                 # Reference schema.prisma & legacy seed.ts
+├── scripts/                # Local dev helper scripts (embedded Postgres)
 ├── docs/                   # these documents
-└── keys/                   # JWT RSA key pair
+└── keys/                   # JWT RS256 key pair
 ```
 
 ---
 
 ## 7. Version Matrix
 
-| Component | Version | Support until |
+| Component | Version | Status |
 |---|---|---|
-| Node.js | 20.x LTS | Apr 2026 → plan 22.x migration |
+| Python | 3.12 | current |
+| FastAPI | >=0.115 | current |
+| SQLAlchemy (async) | >=2.0 | current |
+| Alembic | >=1.14 | current |
 | React | 18.3 | current |
-| Express | 4.19 | evaluate v5 after it stabilises |
-| PostgreSQL | 16 | Nov 2028 |
-| Prisma | 5.x | current |
-| Redis | 7.2 | current |
-| TypeScript | 5.5 | current |
+| PostgreSQL | 16 | current |
+| Redis | 7.x | current |
+| TypeScript (frontend) | 5.x | current |
 
 ---
 
@@ -251,11 +247,10 @@ smart-dukan/
 | Choice | Alternative considered | Why this one |
 |---|---|---|
 | React + Vite | Next.js | SPA with one prerendered marketing page; Vite's build control suits the WebGL bundle better |
-| Express | Fastify, NestJS | Team familiarity, largest middleware ecosystem; NestJS overhead not justified at this size |
+| FastAPI (Python 3.12) | Express / NestJS | Unifies API and AI forecasting in Python, gives async I/O, Pydantic v2 validation, and auto OpenAPI docs |
 | PostgreSQL | MongoDB | Inventory is money — needs transactions and row locks, not eventual consistency |
-| Prisma | TypeORM, Drizzle, Knex | Best-in-class DX and type generation; raw SQL still available where it matters |
+| SQLAlchemy 2.0 + Alembic | Prisma | Native async Python (`asyncpg`), first-class `with_for_update()` locking, and mature migration tooling |
 | Redis | Postgres LISTEN/NOTIFY, RabbitMQ | One dependency covers queue, cache, geo, and pub/sub |
 | Socket.IO | raw WebSocket, SSE | Rooms, reconnection, and fallback come free |
 | Framer Motion + R3F | GSAP, Lottie-only | Declarative and React-idiomatic; animation state lives with component state |
 | MapLibre | Google Maps | No per-load billing surprise; full styling control for the animated delivery view |
-| Python ML service | TensorFlow.js in Node | Forecasting tooling in Python is genuinely better; isolation also means model work doesn't destabilise the API |

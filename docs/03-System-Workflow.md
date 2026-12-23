@@ -275,7 +275,7 @@ EVENING
 | Rider app loses network mid-trip | Location pings buffer locally, flush on reconnect; completion works offline and syncs the OTP verification when back online |
 | Forecast job fails | Previous forecast stays live; alert to ops; retries with exponential backoff up to 3× |
 | Payment webhook arrives twice | Webhook handler is idempotent on gateway event id |
-| DB primary fails over | Prisma connection pool retries; API returns 503 on `/readyz` so the load balancer drains it |
+| DB primary fails over | SQLAlchemy connection pool (`pool_pre_ping=True`) reconnects; API returns 503 on `/readyz` so the load balancer drains it |
 | Redis unavailable | Queue and realtime degrade; orders still place (stock check is Postgres-backed); matching falls back to manual assignment |
 
 ---

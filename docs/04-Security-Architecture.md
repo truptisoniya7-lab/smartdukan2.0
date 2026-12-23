@@ -104,7 +104,7 @@ Connection is authenticated with the access token at handshake. Room joins are *
 ## 4. Application Security
 
 ### 4.1 Input handling
-- **Zod** schemas on every request body, query, and param. Unknown keys stripped, not ignored.
+- **Pydantic v2** schemas on the FastAPI backend and **Zod** schemas on the React frontend validate every request body, query, and parameter.
 - Type coercion is explicit; no `parseInt` on untrusted input without bounds.
 - File uploads: MIME sniffing (not extension trust), size cap, dimension cap, re-encoded server-side, stored on a separate domain with `Content-Disposition: attachment`.
 
@@ -112,7 +112,7 @@ Connection is authenticated with the access token at handshake. Room joins are *
 
 | Vector | Control |
 |---|---|
-| SQL injection | Prisma parameterised queries; the few raw queries use `$queryRaw` tagged templates, never string concatenation |
+| SQL injection | SQLAlchemy 2.0 parameterised queries; raw SQL (e.g. nearby Haversine) uses `text()` bound parameters, never string concatenation |
 | NoSQL / Redis injection | Key names constructed from validated ids only |
 | XSS | React escapes by default; `dangerouslySetInnerHTML` is lint-banned; DOMPurify for the one rich-text field |
 | CSRF | SameSite=Strict cookies + double-submit token on cookie-authenticated mutations |
@@ -120,7 +120,7 @@ Connection is authenticated with the access token at handshake. Room joins are *
 | Prototype pollution | `Object.create(null)` for dynamic maps; no deep-merge of untrusted objects |
 | Command injection | No shell invocation with user data |
 
-### 4.3 Security headers (Helmet + Nginx)
+### 4.3 Security headers (FastAPI middleware + Nginx)
 
 ```
 Content-Security-Policy: default-src 'self';
@@ -151,8 +151,8 @@ Permissions-Policy: geolocation=(self), camera=(), microphone=()
 Redis-backed sliding window, plus Cloudflare/WAF-level protection at the edge for volumetric attacks.
 
 ### 4.5 Dependency & supply chain
-- `npm audit` + Snyk/Dependabot in CI; the build fails on high/critical.
-- Lockfiles committed; `npm ci` only.
+- `pip-audit` (backend) and `pnpm audit` (frontend) + Dependabot in CI; the build fails on high/critical.
+- Lockfiles committed (`pnpm-lock.yaml`, pinned Python requirements).
 - No `postinstall` scripts from untrusted packages (`--ignore-scripts` with an explicit allowlist).
 - SBOM generated per release.
 - Container images pinned by digest, scanned with Trivy.
@@ -180,7 +180,7 @@ Redis-backed sliding window, plus Cloudflare/WAF-level protection at the edge fo
 ### 5.3 PII handling
 - Customer phone shown to rider only as a **masked proxy number**, valid for the delivery window.
 - Delivery address revealed only after the rider accepts.
-- Logs pass through a pino redaction serialiser: `password`, `token`, `otp`, `authorization`, `phone`, `address`, `card*`.
+- Logs pass through a `structlog` redaction processor: `password`, `token`, `otp`, `authorization`, `phone`, `address`, `card*`.
 - Non-production databases are seeded from anonymised dumps — never a production restore.
 
 ### 5.4 Payments

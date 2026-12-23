@@ -185,6 +185,6 @@ Onboards shops, monitors SLA, handles disputes, watches fraud signals.
 1. Is the rider pool **per-shop** or **shared across a locality**? (Affects the matching algorithm significantly.)
 2. Do we support **multi-outlet** shopkeepers in v2.0, or single shop per account?
 3. Which **payment gateway** — Razorpay, Cashfree, or Stripe?
-4. Should the forecasting engine be a **Node service** or a separate **Python (FastAPI) service**? The docs assume a Node service with a pluggable Python worker.
+4. ~~Should the forecasting engine be a **Node service** or a separate **Python (FastAPI) service**?~~ **Resolved:** The backend API itself is built with **Python 3.12 + FastAPI**, so forecasting runs natively in Python (either in-process for lightweight baselines or as a dedicated background worker).
 5. Is **B2B restocking** (shop ordering from distributor inside the app) in scope for 2.0, or just the suggestion?
 6. Language support — English only at launch, or Hindi/regional from day one?

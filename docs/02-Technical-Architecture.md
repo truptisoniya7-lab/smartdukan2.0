@@ -6,7 +6,7 @@
 
 **Modular monolith with extracted async workers.**
 
-A single Express application exposes the API, organised internally into strictly separated domain modules. Heavy, slow, or bursty work (forecast training, rider matching sweeps, notifications, report generation) runs in BullMQ workers outside the request path. Real-time updates go over a dedicated Socket.IO gateway.
+A single FastAPI (Python 3.12) application exposes the API, organised internally into strictly separated domain modules. Heavy, slow, or bursty work (forecast training, rider matching sweeps, notifications, report generation) runs in background workers (Redis-backed queues such as ARQ / Celery) outside the request path. Real-time updates go over a WebSocket / Socket.IO gateway (`python-socketio`, planned).
 
 This is deliberate. At pilot scale (tens of shops) microservices would cost more in operational overhead than they return. The module boundaries below are drawn so that `inventory-ai`, `delivery`, and `notifications` can each be lifted into their own service later without touching callers — they already communicate through an internal service interface and a queue, never through shared function calls into each other's data layer.
 
@@ -33,7 +33,7 @@ This is deliberate. At pilot scale (tens of shops) microservices would cost more
               ┌──────────────────────────┼──────────────────────────┐
               │                          │                          │
      ┌────────▼────────┐        ┌────────▼────────┐        ┌────────▼────────┐
-     │  Express API    │        │ Socket.IO       │        │  BullMQ Workers │
+     │  FastAPI API    │        │ Socket.IO       │        │  Python Workers │
      │  (REST /api/v1) │◄──────►│ Realtime Gateway│◄──────►│  (background)   │
      └────────┬────────┘        └────────┬────────┘        └────────┬────────┘
               │                          │                          │
@@ -46,7 +46,7 @@ This is deliberate. At pilot scale (tens of shops) microservices would cost more
               │                          │                          │
      ┌────────▼──────────────────────────▼──────────────────────────▼────────┐
      │                          DATA LAYER                                    │
-     │  PostgreSQL 16 (Prisma ORM)  │  Redis 7 (cache, queue, pub/sub, geo)   │
+     │  PostgreSQL 16 (SQLAlchemy)  │  Redis 7 (cache, queue, pub/sub, geo)   │
      │  + TimescaleDB ext (metrics) │  S3-compatible object store (images)    │
      └────────────────────────────────────────────────────────────────────────┘
                                          │
@@ -90,7 +90,7 @@ frontend/src/
 |---|---|---|
 | Server data (products, orders, forecasts) | **TanStack Query** | caching, revalidation, optimistic updates |
 | Global client state (cart, session, UI prefs) | **Zustand** | tiny, no boilerplate, persists to storage |
-| Form state | **React Hook Form + Zod** | schema shared with backend validation |
+| Form state | **React Hook Form + Zod** | frontend form validation; mirrors backend Pydantic v2 schemas |
 | Realtime | **Socket.IO client** → writes into the Query cache | one source of truth |
 
 Realtime events don't get their own store. `order:status_changed` patches the cached order object, so every component that reads that query re-renders consistently.
@@ -124,32 +124,31 @@ Realtime events don't get their own store. `order:status_changed` patches the ca
 ### 4.1 Layering
 
 ```
-Route  →  Middleware  →  Controller  →  Service  →  Repository (Prisma)  →  PostgreSQL
-                                          │
-                                          └─→ Queue (BullMQ) → Worker
+Router  →  Dependencies (Auth/RBAC/DB)  →  Service  →  Repository (SQLAlchemy)  →  PostgreSQL
+                                             │
+                                             └─→ Queue (Redis) → Worker (planned)
 ```
 
-- **Route** — path + method only.
-- **Middleware** — auth, RBAC, Zod validation, rate limit, idempotency, request context.
-- **Controller** — HTTP translation. No business rules.
+- **Router** — path, method, Pydantic v2 request/query validation, and OpenAPI schema.
+- **Dependencies & Middleware** — `X-Request-Id`, security headers, RS256 JWT auth, RBAC, DB session injection, rate limit.
 - **Service** — all business logic, transaction boundaries, domain events. Framework-agnostic.
-- **Repository** — the only place Prisma is touched. Keeps queries testable and swappable.
+- **Repository** — the only place SQLAlchemy queries are executed. Keeps data access testable and swappable.
 
 ### 4.2 Module map
 
 ```
-backend/src/modules/
-├── auth/            register, login, refresh, RBAC, sessions
-├── shop/            shop profile, hours, delivery zone (PostGIS polygon)
-├── catalog/         products, categories, media, search
-├── inventory/       stock levels, batches, reservations, ledger
-├── orders/          cart → order state machine, idempotent placement
-├── inventory-ai/    stock check, forecasting, reorder, substitution, insights
-├── delivery/        rider profile, availability, matching, tracking, OTP
-├── payments/        gateway adapter, webhooks, refunds
-├── notifications/   push, SMS, WhatsApp, email fan-out
-├── analytics/       aggregates, dashboard queries, exports
-└── admin/           onboarding, SLA monitoring, moderation
+backend/app/modules/
+├── auth/            [implemented] register, login, OTP, refresh rotation, logout
+├── shop/            [implemented] shop profile, nearby Haversine search, default shop provisioning
+├── catalog/         [implemented] landing-overview, categories, cursor-paginated products, CRUD
+├── inventory/       [implemented] stock levels, batches (transactional), unread alerts
+├── orders/          [planned] cart → order state machine, idempotent placement
+├── inventory_ai/    [planned] stock check, forecasting, reorder, substitution, insights
+├── delivery/        [planned] rider profile, availability, matching, tracking, OTP
+├── payments/        [planned] gateway adapter, webhooks, refunds
+├── notifications/   [planned] push, SMS, WhatsApp, email fan-out
+├── analytics/       [planned] aggregates, dashboard queries, exports
+└── admin/           [planned] onboarding, SLA monitoring, moderation
 ```
 
 ### 4.3 Order state machine
@@ -162,14 +161,14 @@ DRAFT → PLACED → CONFIRMED → PACKED → RIDER_ASSIGNED
                             ↘ RETURNED  (post-delivery window)
 ```
 
-Transitions are validated in `orders.service.ts` against an explicit transition table. Every transition writes an `OrderEvent` row — the audit trail and the source of the customer-facing timeline are the same data.
+Transitions are validated in `orders/service.py` against an explicit transition table. Every transition writes an `OrderEvent` row — the audit trail and the source of the customer-facing timeline are the same data.
 
 ### 4.4 Inventory AI Engine
 
 Three cooperating pieces:
 
 **a) Stock Check (synchronous, sub-50 ms)**
-Runs inside the order transaction. Reads `InventoryItem.availableQty` with `SELECT ... FOR UPDATE`, creates `StockReservation` rows with a TTL, decrements available quantity. Reservations expire via a scheduled worker if payment isn't completed. This is what prevents overselling; it is plain SQL, not ML.
+Runs inside the order transaction using SQLAlchemy's `.with_for_update()`. Reads `InventoryItem.availableQty` with `SELECT ... FOR UPDATE`, creates `StockReservation` rows with a TTL, decrements available quantity. Reservations expire via a scheduled worker if payment isn't completed. This is what prevents overselling; it is plain SQL, not ML.
 
 **b) Demand Prediction (asynchronous, nightly + on-demand)**
 
@@ -219,7 +218,7 @@ Socket.IO authenticates on connection with the access token, then joins rooms on
 
 ## 5. Data Architecture
 
-### 5.1 Core entities (Prisma sketch)
+### 5.1 Core entities (reference schema in `prisma/schema.prisma`)
 
 ```prisma
 model User {
@@ -379,13 +378,13 @@ model ReorderSuggestion {
 | Transactional entities | PostgreSQL |
 | Live rider coordinates | Redis GEO (TTL 60 s) |
 | Session/refresh tokens | Redis |
-| Job queues | Redis (BullMQ) |
+| Job queues | Redis (ARQ / Celery, planned) |
 | Dashboard aggregates | Postgres materialised views, refreshed hourly |
 | Time-series metrics | TimescaleDB hypertable |
 | Product images | S3-compatible bucket + CDN |
 
 ### 5.3 Migrations
-`prisma migrate` with checked-in migration files. Expand-and-contract for breaking changes: add nullable column → backfill via job → switch reads → drop old column in a later release. No destructive migration ships in the same deploy as the code that depends on it.
+**Alembic** (`backend/alembic/`) manages schema migrations going forward; `prisma/schema.prisma` is kept as the reference schema during transition. SQLAlchemy models map exact Prisma table/column/enum names and naive UTC `TIMESTAMP(3)` columns for seamless compatibility. Expand-and-contract for breaking changes: add nullable column → backfill via job → switch reads → drop old column in a later release. No destructive migration ships in the same deploy as the code that depends on it.
 
 ---
 
@@ -425,13 +424,13 @@ POST   /webhooks/payment
 
 | Concern | Approach |
 |---|---|
-| Config | `zod`-validated env schema, fails fast at boot |
-| Logging | `pino` structured JSON, request-scoped child logger, PII redaction |
+| Config | `pydantic-settings` env schema, loads root/backend `.env`, normalizes `DATABASE_URL` for `asyncpg` |
+| Logging | `structlog` structured logging, request-scoped `X-Request-Id`, PII redaction (planned) |
 | Tracing | OpenTelemetry → Jaeger/Tempo; trace id propagated to the frontend |
-| Metrics | `prom-client` → Prometheus → Grafana |
+| Metrics | Prometheus (`prometheus-fastapi-instrumentator`) → Grafana |
 | Errors | Sentry on both frontend and backend, release-tagged |
 | Health | `/healthz` (liveness), `/readyz` (DB + Redis reachable) |
-| Testing | Vitest (unit), Supertest + Testcontainers (integration), Playwright (E2E) |
+| Testing | `pytest` + `pytest-asyncio` + `httpx` (API/unit), Playwright (E2E) |
 | CI/CD | GitHub Actions: lint → typecheck → test → build → migrate → deploy; preview env per PR |
 
 ---
@@ -440,7 +439,7 @@ POST   /webhooks/payment
 
 1. **Now** — single API container, single Postgres, single Redis.
 2. **Growth** — horizontal API replicas behind the load balancer (stateless; sessions already in Redis), Postgres read replica for analytics and dashboards.
-3. **Scale** — extract `inventory-ai` into a Python service, extract `delivery` matching into its own service, move the event bus from BullMQ to Kafka/NATS, partition `Order` and `OrderEvent` by month.
+3. **Scale** — extract `inventory_ai` and `delivery` matching into dedicated Python services, move the event bus from Redis queues to Kafka/NATS, partition `Order` and `OrderEvent` by month.
 4. **Multi-region** — shard by city; each city gets its own Postgres primary; a global catalogue service serves shared product master data.
 
 ---
@@ -450,7 +449,7 @@ POST   /webhooks/payment
 | Decision | Chosen | Rejected | Reason |
 |---|---|---|---|
 | Architecture | Modular monolith | Microservices from day 1 | Small team; avoids distributed debugging before there's traffic |
-| ORM | Prisma | TypeORM / raw SQL | Type safety end-to-end, migration ergonomics; raw SQL still used for the hot inventory path |
+| ORM | SQLAlchemy 2.0 (async) + Alembic | Prisma / raw SQL | Native async PostgreSQL (`asyncpg`), first-class `SELECT ... FOR UPDATE`, single Python backend+ML stack |
 | Realtime | Socket.IO | SSE / polling | Bidirectional, rooms, reconnect and fallback handled |
 | Forecasting | Statistical baseline first, ML later | ML from day 1 | No data at launch; a baseline that works beats a model that can't train |
 | Geo queries | Redis GEO for live, PostGIS for zones | PostGIS for everything | Location pings are high-write, low-value; Postgres shouldn't absorb them |
