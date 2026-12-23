@@ -199,7 +199,7 @@ Six distinct roles: BullMQ queue backend, session and refresh-token store, rate-
 
 | Concern | Choice |
 |---|---|
-| Monorepo | pnpm workspaces + Turborepo (`apps/web`, `apps/api`, `apps/worker`, `packages/shared`) |
+| Monorepo | pnpm workspaces + Turborepo (`frontend`, `backend`, `packages/shared`, `packages/config`) |
 | Containers | Docker multi-stage builds, distroless runtime image |
 | Local dev | `docker compose` — Postgres, Redis, MinIO, Mailpit |
 | CI/CD | GitHub Actions: lint → typecheck → test → build → scan → migrate → deploy |
@@ -216,22 +216,18 @@ Six distinct roles: BullMQ queue backend, session and refresh-token store, rate-
 
 ```
 smart-dukan/
-├── apps/
-│   ├── web/                # React + Vite
-│   ├── api/                # Express
-│   ├── worker/             # BullMQ processors
-│   └── ml/                 # Python FastAPI forecasting service
+├── frontend/               # React + Vite
+├── backend/                # Express API
 ├── packages/
-│   ├── shared/             # Zod schemas, types, constants shared web↔api
-│   ├── ui/                 # Design system components
-│   └── config/             # eslint, tsconfig, tailwind presets
+│   ├── shared/             # Zod schemas, types, constants shared frontend↔backend
+│   └── config/             # Shared tsconfig presets
 ├── prisma/
 │   ├── schema.prisma
 │   ├── migrations/
 │   └── seed.ts
+├── scripts/                # Local dev helper scripts
 ├── docs/                   # these documents
-├── infra/                  # Terraform, Dockerfiles, compose
-└── .github/workflows/
+└── keys/                   # JWT RSA key pair
 ```
 
 ---

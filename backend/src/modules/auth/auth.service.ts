@@ -23,7 +23,7 @@ function resolveKeyFile(rawPath: string): string {
   const candidates = [
     rawPath,
     path.resolve(process.cwd(), rawPath),
-    path.resolve(process.cwd(), 'apps/api', rawPath),
+    path.resolve(process.cwd(), 'backend', rawPath),
   ];
   const found = candidates.find((p) => fs.existsSync(p));
   if (!found) {

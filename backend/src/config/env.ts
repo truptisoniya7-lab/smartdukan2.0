@@ -5,7 +5,7 @@ import path from 'node:path';
 // Load .env from current directory or monorepo root
 dotenv.config();
 dotenv.config({ path: path.resolve(process.cwd(), '.env') });
-dotenv.config({ path: path.resolve(process.cwd(), '../../.env') });
+dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 
 // ─────────────────────────────────────────────────────────────
 // Environment Configuration — validated at boot

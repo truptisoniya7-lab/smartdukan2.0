@@ -65,7 +65,7 @@ This is deliberate. At pilot scale (tens of shops) microservices would cost more
 Three surfaces, one codebase, route-level code splitting:
 
 ```
-apps/web/src/
+frontend/src/
 ├── app/                   # router, providers, error boundaries
 ├── features/
 │   ├── landing/           # hero, particles, scroll narrative
@@ -138,7 +138,7 @@ Route  →  Middleware  →  Controller  →  Service  →  Repository (Prisma) 
 ### 4.2 Module map
 
 ```
-apps/api/src/modules/
+backend/src/modules/
 ├── auth/            register, login, refresh, RBAC, sessions
 ├── shop/            shop profile, hours, delivery zone (PostGIS polygon)
 ├── catalog/         products, categories, media, search
